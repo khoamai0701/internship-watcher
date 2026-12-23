@@ -135,11 +135,6 @@
   "slug": "arcesiumllc"
  },
  {
-  "name": "Arine",
-  "ats": "greenhouse",
-  "slug": "arine"
- },
- {
   "name": "Armadin",
   "ats": "ashby",
   "slug": "armadin"
@@ -333,11 +328,6 @@
   "name": "Cadence Solutions",
   "ats": "greenhouse",
   "slug": "solutions"
- },
- {
-  "name": "CALSTART",
-  "ats": "lever",
-  "slug": "calstart"
  },
  {
   "name": "Capital Technology Group",
@@ -970,11 +960,6 @@
   "slug": "iex-interns"
  },
  {
-  "name": "iHerb",
-  "ats": "greenhouse",
-  "slug": "iherb"
- },
- {
   "name": "Illumio",
   "ats": "ashby",
   "slug": "illumio"
@@ -1143,11 +1128,6 @@
   "name": "Maxima",
   "ats": "ashby",
   "slug": "maxima"
- },
- {
-  "name": "Maximor AI",
-  "ats": "ashby",
-  "slug": "maximor"
  },
  {
   "name": "MegazoneCloud",
@@ -2263,11 +2243,6 @@
   "name": "Zoox",
   "ats": "lever",
   "slug": "zoox"
- },
- {
-  "name": "Zus Health",
-  "ats": "lever",
-  "slug": "zushealth"
  },
  {
   "name": "Zus Health",
