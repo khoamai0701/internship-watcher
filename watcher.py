@@ -203,7 +203,7 @@ def main():
     jobs = {f"{b['ats']}:{b['slug']}": (FETCH[b["ats"]], b["slug"], b["name"]) for b in boards}
     jobs.update({f"list:{n}": (LIST_FETCH[n], n, u) for n, u in LISTS.items()})
     results, failed = {}, {}
-    with cf.ThreadPoolExecutor(12) as pool:
+    with cf.ThreadPoolExecutor(20) as pool:
         futures = {pool.submit(f, a, b): key for key, (f, a, b) in jobs.items()}
         for fut in cf.as_completed(futures):
             try:
