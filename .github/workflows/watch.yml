@@ -1,0 +1,43 @@
+name: watch
+on:
+  schedule:
+    - cron: "3-59/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Send a test push instead of checking roles"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: watch
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the push topic is set
+        id: topic
+        run: |
+          if [ -n "$NTFY_TOPIC" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "::warning::Add the NTFY_TOPIC secret to start getting alerts"
+          # Scheduled runs skip quietly until then; a run you start by hand fails so you notice.
+          [ "$GITHUB_EVENT_NAME" = "schedule" ]
+      - name: Test push
+        if: ${{ steps.topic.outputs.ok == 'true' && inputs.test }}
+        run: python3 watcher.py --test
+      - name: Check for new roles
+        id: check
+        if: ${{ steps.topic.outputs.ok == 'true' && !inputs.test }}
+        run: python3 watcher.py
+      - name: Save what was seen
+        if: ${{ always() && steps.check.outcome != 'skipped' }}
+        run: |
+          git add state.json 2>/dev/null || exit 0
+          git diff --cached --quiet && exit 0
+          git -c user.name=watcher -c user.email=watcher@users.noreply.github.com commit -qm "Update seen roles"
+          git push -q

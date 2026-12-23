@@ -1,0 +1,225 @@
+"""Checks company job boards and two GitHub lists, pushes new SWE intern roles to your phone (ntfy)."""
+import concurrent.futures as cf
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).parent
+STATE = HERE / "state.json"
+LISTS = {
+    "Simplify": "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
+    "vanshb03": "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json",
+}
+MAX_LIST_AGE_DAYS = 2   # a list role older than this is not "just posted"
+MAX_PUSHES = 10         # beyond this, the rest go in one combined push
+
+INTERN = re.compile(r"\bintern(ship)?s?\b", re.I)
+SOFTWARE = re.compile(
+    r"software|\bsde\b|\bswe\b|back.?end|front.?end|full.?stack|platform engineer|infrastructure engineer"
+    r"|cloud|devops|\bsre\b|site reliability|data engineer|web develop", re.I)
+EXCLUDE = re.compile(
+    r"ph\.?d|\bmaster\W?s?\b|\bm\.?s\.?/|\bgraduate\b|\bgrad\b|\bmba\b|research|scientist|machine learning|\bml\b"
+    r"|deep learning|computer vision|perception|embedded|firmware|hardware|\bios\b|android|\bmobile\b|\bgame"
+    r"|graphics|fpga|compiler|\bgpu\b|kernel|product manage|\bsales\b|marketing|new grad|full.?time", re.I)
+OTHER_TERM = re.compile(r"\b(fall|autumn|winter|spring)\b", re.I)
+SOCAL = re.compile(
+    r"irvine|los angeles|(?:^|; )LA(?:;|$)|newport beach|el segundo|san diego|santa monica|pasadena|costa mesa|long beach"
+    r"|hawthorne, ca|anaheim|santa ana|tustin|aliso viejo|lake forest, ca|torrance|carlsbad|culver city|burbank"
+    r"|glendale, ca|huntington beach|\bbrea\b|playa vista|poway|orange county", re.I)
+CALIFORNIA = re.compile(
+    r"\bCA\b(?!N)|california|san francisco|\bSF\b|san jose|mountain view|palo alto|sunnyvale|santa clara"
+    r"|menlo park|redwood city|san mateo|bay area", re.I)
+US = re.compile(
+    r"\bUSA?\b|(?i:united states|new mexico)|,\s*(A[LKZR]|C[AOT]|D[CE]|FL|GA|HI|I[DLNA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]"
+    r"|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])\b")
+ABROAD = re.compile(
+    r"\b(canada|toronto|vancouver|montreal|waterloo|united kingdom|UK|london|ireland|dublin|india"
+    r"|bengaluru|bangalore|hyderabad|germany|berlin|munich|france|paris|poland|warsaw|israel|tel aviv|singapore"
+    r"|japan|tokyo|china|shanghai|beijing|taiwan|korea|seoul|australia|sydney|brazil|mexico|spain|netherlands"
+    r"|amsterdam|switzerland|zurich|sweden|romania|serbia|belgrade|philippines|vietnam|argentina)\b", re.I)
+
+
+def wanted(title, location):
+    if not (INTERN.search(title) and SOFTWARE.search(title)) or EXCLUDE.search(re.sub(r"bachelor\W?s?\s*(&|and|or|/)\s*master\W?s?", "", title, flags=re.I)):
+        return False
+    if OTHER_TERM.search(title) and not re.search(r"summer", title, re.I):
+        return False
+    years = re.findall(r"\b20[2-3]\d\b", title)
+    if years and "2027" not in years:
+        return False
+    places = [p for p in location.split("; ") if p]
+    return not places or any(US.search(p) or not ABROAD.search(p) for p in places)
+
+
+def region(location):
+    return "SoCal" if SOCAL.search(location) else "California" if CALIFORNIA.search(location) else ""
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "internship-watcher (personal, low volume)"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        return json.load(r)
+
+
+def when(value):
+    """Epoch seconds from epoch s, epoch ms or ISO text; None if unknown."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return value / 1000 if value > 1e11 else value
+    try:
+        return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def role(rid, company, title, places, url, posted):
+    places = [p.strip() for p in places if p and p.strip()]
+    return {"id": str(rid), "company": company, "title": title.strip(), "location": "; ".join(dict.fromkeys(places)),
+            "url": url, "posted": when(posted)}
+
+
+def greenhouse(slug, name):
+    return [role(j["id"], name, j["title"], [(j.get("location") or {}).get("name")], j["absolute_url"], j.get("first_published"))
+            for j in get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")["jobs"]]
+
+
+def lever(slug, name):
+    out = []
+    for j in get(f"https://api.lever.co/v0/postings/{slug}?mode=json"):
+        c = j.get("categories") or {}
+        out.append(role(j["id"], name, j["text"], c.get("allLocations") or [c.get("location")], j["hostedUrl"], j.get("createdAt")))
+    return out
+
+
+def ashby(slug, name):
+    return [role(j["id"], name, j["title"], [j.get("location")] + [s.get("location") for s in j.get("secondaryLocations") or []],
+                 j["jobUrl"], j.get("publishedAt"))
+            for j in get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")["jobs"] if j.get("isListed", True)]
+
+
+def github_list(name, url):
+    out = []
+    for j in get(url):
+        summer = "Summer 2027" in j["terms"] if j.get("terms") else j.get("season") == "Summer"
+        degrees = j.get("degrees") or []
+        if j.get("active") and j.get("is_visible", True) and summer and (not degrees or "Bachelor's" in degrees):
+            title = j["title"]
+            if not INTERN.search(title) and not re.search(r"\bco-?op\b", title, re.I):
+                title += " Intern"
+            out.append(role(j["id"], j["company_name"], title, j.get("locations") or [], j["url"], j.get("date_posted")))
+    return out
+
+
+FETCH = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby}
+
+
+def fingerprints(r):
+    """Same job from a board and a list should only alert once."""
+    company = re.sub(r"\b(inc|llc|corp|corporation|technologies|the|co)\b|[^a-z0-9]", "", r["company"].lower())
+    noise = {"summer", "2027", "intern", "interns", "internship", "program", "engineer", "engineering", "the", "of", "a"}
+    words = " ".join(sorted(set(re.findall(r"[a-z0-9+#]+", r["title"].lower())) - noise))
+    keys = {f"t:{company}:{words}"}
+    m = re.search(r"(?:jobs/|jid=)(\d{6,})|([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})", r["url"])
+    if m:
+        keys.add("j:" + (m[1] or m[2]))
+    return keys
+
+
+def ago(posted):
+    if not posted:
+        return "just found"
+    mins = max(0, (time.time() - posted) / 60)
+    return f"posted {mins:.0f} min ago" if mins < 90 else f"posted {mins/60:.0f}h ago" if mins < 2880 else f"posted {mins/1440:.0f}d ago"
+
+
+def push(title, message, url=None, priority=3):
+    topic = os.environ.get("NTFY_TOPIC")
+    if not topic:
+        print("[no NTFY_TOPIC, not sent]", title, "|", message)
+        return
+    body = {"topic": topic, "title": title, "message": message, "priority": priority}
+    if url:
+        body["click"] = url
+    req = urllib.request.Request("https://ntfy.sh", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=20).close()
+
+
+def main():
+    if "--test" in sys.argv:
+        push("Internship watcher works", "You'll get new roles here.", priority=4)
+        return 0
+    boards = json.loads((HERE / "boards.json").read_text())
+    state = json.loads(STATE.read_text()) if STATE.exists() else {"started": [], "seen": []}
+    started, seen = set(state["started"]), set(state["seen"])
+    before = (len(started), len(seen))
+
+    jobs = {f"{b['ats']}:{b['slug']}": (FETCH[b["ats"]], b["slug"], b["name"]) for b in boards}
+    jobs.update({f"list:{n}": (github_list, n, u) for n, u in LISTS.items()})
+    results, failed = {}, {}
+    with cf.ThreadPoolExecutor(12) as pool:
+        futures = {pool.submit(f, a, b): key for key, (f, a, b) in jobs.items()}
+        for fut in cf.as_completed(futures):
+            try:
+                results[futures[fut]] = fut.result()
+            except Exception as e:
+                failed[futures[fut]] = f"{type(e).__name__}: {e}"
+
+    new = []
+    # Boards before lists, so the alert links straight to the company.
+    for key in sorted(results, key=lambda k: (k.startswith("list:"), k)):
+        first_time = key not in started
+        for r in results[key]:
+            if not wanted(r["title"], r["location"]):
+                continue
+            keys = fingerprints(r)
+            too_old = key.startswith("list:") and (not r["posted"] or time.time() - r["posted"] > MAX_LIST_AGE_DAYS * 86400)
+            # On a company's own board a new job id is a new opening, even if the title was used before.
+            job_id = {k for k in keys if k.startswith("j:")}
+            known = (job_id if job_id and not key.startswith("list:") else keys) & seen
+            twin = next((k for _, k in new if k & keys), None)
+            if first_time or too_old or known:
+                seen |= keys      # first look at a source only records what is already there
+            elif twin is not None:
+                twin |= keys      # same role in another city or on a list: one alert covers both
+            else:
+                new.append((r, keys))
+        started.add(key)
+
+    new.sort(key=lambda x: ({"SoCal": 0, "California": 1, "": 2}[region(x[0]["location"])], -(x[0]["posted"] or 0)))
+    send_errors = 0
+    for r, keys in new[:MAX_PUSHES]:
+        where = region(r["location"])
+        try:
+            push(f"{r['company']}: {r['title']}"[:200], f"{where + ' | ' if where else ''}{r['location'][:200] or 'Location not listed'} | {ago(r['posted'])}",
+                 r["url"], 5 if where == "SoCal" else 4 if where else 3)
+            seen |= keys
+        except Exception as e:    # stays unseen, so the next run retries it
+            send_errors += 1
+            print("push failed:", e)
+    rest = new[MAX_PUSHES:]
+    if rest:
+        try:
+            push(f"{len(rest)} more new roles", "\n".join(f"{r['company']}: {r['title']} {r['url']}" for r, _ in rest)[:3500])
+            for _, keys in rest:
+                seen |= keys
+        except Exception as e:
+            send_errors += 1
+            print("push failed:", e)
+
+    if (len(started), len(seen)) != before:
+        STATE.write_text(json.dumps({"started": sorted(started), "seen": sorted(seen)}, indent=0) + "\n")
+    print(f"checked {len(results)}/{len(jobs)} sources, {len(new)} new roles")
+    for k, v in sorted(failed.items()):
+        print("  could not read", k, v)
+    # A red run makes GitHub email you, so it can't break silently.
+    return 1 if send_errors or len(failed) > len(jobs) / 3 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
