@@ -1,6 +1,7 @@
 # Internship watcher
 
-Checks 221 company job boards (Greenhouse, Lever, Ashby) plus the Simplify and vanshb03 lists about every
+Checks 221 company job boards (Greenhouse, Lever, Ashby) plus five public GitHub lists (Simplify, vanshb03,
+zapply, zshah101, speedyapply) about every
 10 minutes and pushes new Summer 2027 software intern roles to your phone.
 
 ## Setup
@@ -18,5 +19,5 @@ Checks 221 company job boards (Greenhouse, Lever, Ashby) plus the Simplify and v
 - SoCal roles arrive as urgent, other California roles as high priority, everything else as normal.
 - To add a company, add its name, job board type and slug to `boards.json`. The slug is the company part of its job board
   link, like `spacex` in `job-boards.greenhouse.io/spacex`.
-- If a third of the sources stop working or a push fails, the run goes red. GitHub can email you about failed runs.
+- If a third of the sources (or two of the lists) stop working or a push fails, the run goes red. GitHub can email you about failed runs.
 - To change which titles count, edit `SOFTWARE` and `EXCLUDE` at the top of `watcher.py`.

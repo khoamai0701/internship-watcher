@@ -1,19 +1,26 @@
-"""Checks company job boards and two GitHub lists, pushes new SWE intern roles to your phone (ntfy)."""
+"""Checks company job boards and public GitHub lists, pushes new SWE intern roles to your phone (ntfy)."""
 import concurrent.futures as cf
 import datetime as dt
+import html
 import json
 import os
 import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).parent
 STATE = HERE / "state.json"
+RAW = "https://raw.githubusercontent.com/"
+# In order of preference: when several lists have a role, the alert uses the first one's link.
 LISTS = {
-    "Simplify": "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
-    "vanshb03": "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json",
+    "zshah101": RAW + "zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships/HEAD/docs/api/jobs.json",
+    "zapply": RAW + "zapplyjobs/Internships-2027/HEAD/README.md",
+    "Simplify": RAW + "SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
+    "speedyapply": RAW + "speedyapply/2027-SWE-College-Jobs/HEAD/README.md",
+    "vanshb03": RAW + "vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json",
 }
 MAX_LIST_AGE_DAYS = 2   # a list role older than this is not "just posted"
 MAX_PUSHES = 10         # beyond this, the rest go in one combined push
@@ -60,10 +67,10 @@ def region(location):
     return "SoCal" if SOCAL.search(location) else "California" if CALIFORNIA.search(location) else ""
 
 
-def get(url):
+def get(url, text=False):
     req = urllib.request.Request(url, headers={"User-Agent": "internship-watcher (personal, low volume)"})
     with urllib.request.urlopen(req, timeout=40) as r:
-        return json.load(r)
+        return r.read().decode("utf-8", "replace") if text else json.load(r)
 
 
 def when(value):
@@ -116,6 +123,32 @@ def github_list(name, url):
     return out
 
 
+def zshah_list(name, url):
+    return [role(j["id"], j["company"], j["title"], (j.get("location") or "").split("; "), j["url"],
+                 j["posted_at"] if j.get("posted_at_source") == "exact" else j.get("first_seen_at"))
+            for j in get(url)["jobs"] if "Summer 2027" in (j.get("season") or "")]
+
+
+def markdown_list(name, url):
+    """README tables: company | title | location | ... with an age like 12m, 9h or 3d and an apply link."""
+    out = []
+    for line in get(url, text=True).splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        links = re.findall(r'(?:href="|\]\()(https?://[^")\s]+)', line)
+        age = next((m for m in (re.fullmatch(r"(\d+)(m|h|d|mo)", c) for c in cells[3:]) if m), None)
+        if len(cells) < 5 or not links or not age:
+            continue
+        seconds = int(age[1]) * {"m": 60, "h": 3600, "d": 86400, "mo": 2592000}[age[2]]
+        title = html.unescape(cells[1])
+        if name == "speedyapply" and not INTERN.search(title) and not re.search(r"\bco-?op\b", title, re.I):
+            title += " Intern"
+        out.append(role(links[-1], html.unescape(re.sub(r"<[^>]+>|\*", "", cells[0])).strip(), title, [cells[2]], links[-1],
+                        time.time() - seconds))
+    return out
+
+
+LIST_FETCH = {"zshah101": zshah_list, "zapply": markdown_list, "speedyapply": markdown_list,
+              "Simplify": github_list, "vanshb03": github_list}
 FETCH = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby}
 
 
@@ -128,6 +161,14 @@ def fingerprints(r):
     m = re.search(r"(?:jobs/|jid=)(\d{6,})|([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})", r["url"])
     if m:
         keys.add("j:" + (m[1] or m[2]))
+    link = urllib.parse.urlsplit(r["url"])
+    query = "&".join(q for q in link.query.split("&") if q and not re.match(r"utm_|ref=|source=|embed=|gh_src=|oga=", q, re.I))
+    path = re.sub(r"/(apply|application)$", "", re.sub(r"/[a-z]{2}-[a-z]{2}(?=/)", "", link.path.lower().rstrip("/")))
+    keys.add(f"u:{link.netloc.lower().removeprefix('www.')}{path}?{query}")
+    if "myworkdayjobs" in link.netloc:      # same requisition, whatever the rest of the link looks like
+        req = re.search(r"_([a-z]*-?\d{4,})(-\d+)?$", path)
+        if req:
+            keys.add(f"w:{link.netloc.split('.')[0].lower()}:{req[1]}")
     return keys
 
 
@@ -160,19 +201,22 @@ def main():
     before = (len(started), len(seen))
 
     jobs = {f"{b['ats']}:{b['slug']}": (FETCH[b["ats"]], b["slug"], b["name"]) for b in boards}
-    jobs.update({f"list:{n}": (github_list, n, u) for n, u in LISTS.items()})
+    jobs.update({f"list:{n}": (LIST_FETCH[n], n, u) for n, u in LISTS.items()})
     results, failed = {}, {}
     with cf.ThreadPoolExecutor(12) as pool:
         futures = {pool.submit(f, a, b): key for key, (f, a, b) in jobs.items()}
         for fut in cf.as_completed(futures):
             try:
-                results[futures[fut]] = fut.result()
+                found = fut.result()
+                if not found and futures[fut].startswith("list:"):
+                    raise ValueError("no roles parsed, the list's format may have changed")
+                results[futures[fut]] = found
             except Exception as e:
                 failed[futures[fut]] = f"{type(e).__name__}: {e}"
 
-    new = []
+    new, order = [], list(LISTS)
     # Boards before lists, so the alert links straight to the company.
-    for key in sorted(results, key=lambda k: (k.startswith("list:"), k)):
+    for key in sorted(results, key=lambda k: (order.index(k[5:]) if k.startswith("list:") else -1, k)):
         first_time = key not in started
         for r in results[key]:
             if not wanted(r["title"], r["location"]):
@@ -217,8 +261,9 @@ def main():
     print(f"checked {len(results)}/{len(jobs)} sources, {len(new)} new roles")
     for k, v in sorted(failed.items()):
         print("  could not read", k, v)
+    lists_down = sum(k.startswith("list:") for k in failed)
     # A red run makes GitHub email you, so it can't break silently.
-    return 1 if send_errors or len(failed) > len(jobs) / 3 else 0
+    return 1 if send_errors or len(failed) > len(jobs) / 3 or lists_down >= 2 else 0
 
 
 if __name__ == "__main__":
