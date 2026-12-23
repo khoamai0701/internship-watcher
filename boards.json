@@ -20,11 +20,6 @@
   "slug": "aidashinc"
  },
  {
-  "name": "AMCA",
-  "ats": "greenhouse",
-  "slug": "amca"
- },
- {
   "name": "Amperesand",
   "ats": "greenhouse",
   "slug": "amperesand"
@@ -48,11 +43,6 @@
   "name": "Apex",
   "ats": "ashby",
   "slug": "apex-technology-inc"
- },
- {
-  "name": "Applied Intuition",
-  "ats": "greenhouse",
-  "slug": "appliedintuition"
  },
  {
   "name": "Applied Intuition",
@@ -100,11 +90,6 @@
   "slug": "Astro-Mechanica"
  },
  {
-  "name": "Atomic Semi",
-  "ats": "ashby",
-  "slug": "atomicsemi"
- },
- {
   "name": "Atoms",
   "ats": "greenhouse",
   "slug": "cssmerge"
@@ -113,11 +98,6 @@
   "name": "Aurora Innovation",
   "ats": "ashby",
   "slug": "aurora-operations-inc"
- },
- {
-  "name": "Beacon Software",
-  "ats": "ashby",
-  "slug": "beaconsoftware"
  },
  {
   "name": "Bedrock Robotics",
@@ -1100,19 +1080,9 @@
   "slug": "westmag"
  },
  {
-  "name": "WhatNot",
-  "ats": "ashby",
-  "slug": "whatnot"
- },
- {
   "name": "Woven",
   "ats": "lever",
   "slug": "woven-by-toyota"
- },
- {
-  "name": "xAI",
-  "ats": "greenhouse",
-  "slug": "xai"
  },
  {
   "name": "Xona Space Systems",

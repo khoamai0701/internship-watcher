@@ -1,6 +1,6 @@
 # Internship watcher
 
-Checks 227 company job boards (Greenhouse, Lever, Ashby) plus the Simplify and vanshb03 lists about every
+Checks 221 company job boards (Greenhouse, Lever, Ashby) plus the Simplify and vanshb03 lists about every
 10 minutes and pushes new Summer 2027 software intern roles to your phone.
 
 ## Setup
