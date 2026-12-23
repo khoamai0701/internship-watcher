@@ -34,31 +34,35 @@ EXCLUDE = re.compile(
     r"|deep learning|computer vision|perception|embedded|firmware|hardware|\bios\b|android|\bmobile\b|\bgame"
     r"|graphics|fpga|compiler|\bgpu\b|kernel|product manage|\bsales\b|marketing|new grad|full.?time", re.I)
 OTHER_TERM = re.compile(r"\b(fall|autumn|winter|spring)\b", re.I)
-# Where to look. NEAR gets urgent alerts, WIDER gets high priority, anywhere else is ignored.
+# Where to look: about 25 miles from Irvine or San Jose (urgent), plus the SF and LA areas and remote US roles (high priority).
+# Cities that share a name with one in another state need ", CA" or "California" after them.
+CA = r",? (?:ca\b|california)"
 NEAR = {
     "Irvine area": re.compile(
         r"irvine|costa mesa|newport beach|santa ana|tustin|anaheim|fullerton|\bbrea\b|huntington beach|fountain valley"
         r"|garden grove|lake forest|foothill ranch|aliso viejo|laguna|mission viejo|san clemente|san juan capistrano"
-        r"|rancho santa margarita|ladera ranch|cypress, ca|orange, ca|orange county|yorba linda|placentia|buena park"
-        r"|los alamitos|seal beach|long beach|la habra|westminster, ca", re.I),
+        r"|rancho santa margarita|ladera ranch|orange county|yorba linda|placentia|buena park|los alamitos|seal beach"
+        r"|long beach|signal hill|la habra|la palma|dana point|cerritos|la mirada|santa fe springs|chino|diamond bar"
+        r"|city of industry|\b(?:orange|cypress|westminster|stanton|corona|lakewood|norwalk|whittier|downey|walnut)" + CA, re.I),
     "San Jose area": re.compile(
-        r"san jos[e\u00e9]|santa clara|sunnyvale|mountain view|palo alto|cupertino|milpitas|campbell, ca|los gatos|saratoga, ca"
-        r"|los altos|menlo park|redwood city|san carlos|fremont|newark, ca|morgan hill|gilroy|san mateo|foster city"
-        r"|belmont, ca|union city, ca|scotts valley|santa cruz|silicon valley", re.I),
+        r"san jos[e\u00e9]|santa clara|sunnyvale|mountain view|palo alto|cupertino|milpitas|los gatos|los altos|menlo park"
+        r"|redwood city|san carlos|fremont|morgan hill|foster city|scotts valley|santa cruz|silicon valley|hayward"
+        r"|pleasanton|livermore|\b(?:campbell|saratoga|newark|belmont|union city|dublin)" + CA, re.I),
 }
 WIDER = {
-    "LA": re.compile(
+    "SF area": re.compile(
+        r"san francisco|^SF$|bay area|san mateo|burlingame|san bruno|millbrae|daly city|oakland|berkeley|emeryville"
+        r"|san leandro|\b(?:brisbane|alameda)" + CA, re.I),
+    "LA area": re.compile(
         r"los angeles|^LA$|el segundo|hawthorne|torrance|culver city|santa monica|playa vista|pasadena|burbank|glendale"
-        r"|manhattan beach|redondo beach|gardena|inglewood|venice, ca|marina del rey|sherman oaks|woodland hills"
-        r"|cerritos|carson, ca|compton|el monte|city of industry|west hollywood", re.I),
-    "SF / East Bay": re.compile(
-        r"san francisco|^SF$|bay area|burlingame|san bruno|brisbane, ca|daly city|oakland|berkeley|emeryville|alameda"
-        r"|hayward|san leandro|pleasanton|livermore|san ramon|walnut creek|dublin, ca|concord, ca|richmond, ca", re.I),
-    "California, city not given": re.compile(r"^(california|ca)(,? *(usa?|united states))?( \+\d+)?$", re.I),
+        r"|manhattan beach|redondo beach|gardena|inglewood|marina del rey|sherman oaks|woodland hills|west hollywood"
+        r"|pomona|\b(?:venice|carson|compton)" + CA, re.I),
+    "Remote": re.compile(
+        r"^(?=.*remote)(?:remote|in|us|u\.s\.|usa|united states(?: of america)?|california|ca|anywhere|nationwide|[\s,.()/|-])+$", re.I),
 }
 OTHER_STATE = re.compile(
     r",\s*(A[LKZR]|C[OT]|D[CE]|FL|GA|HI|I[DLNA]|K[SY]|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])\b"
-    r"|(?i:texas|new jersey|nebraska|new hampshire|ohio|florida|arizona|virginia|utah|mississippi|new york|canada)")
+    r"|(?i:texas|new jersey|nebraska|new hampshire|ohio|florida|arizona|virginia|utah|mississippi|new york|canada|costa rica|mexico|australia)")
 
 
 def wanted(title, location):
@@ -73,7 +77,7 @@ def wanted(title, location):
 
 
 def region(location):
-    """(area, push priority) for the closest listed place, or None if nothing is near Irvine or San Jose."""
+    """(area, push priority) for the closest listed place, or None if none of them count."""
     places = [p.strip() for p in location.split("; ") if p.strip() and not OTHER_STATE.search(p)]
     for areas, priority in ((NEAR, 5), (WIDER, 4)):
         for area, pattern in areas.items():
