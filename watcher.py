@@ -34,21 +34,31 @@ EXCLUDE = re.compile(
     r"|deep learning|computer vision|perception|embedded|firmware|hardware|\bios\b|android|\bmobile\b|\bgame"
     r"|graphics|fpga|compiler|\bgpu\b|kernel|product manage|\bsales\b|marketing|new grad|full.?time", re.I)
 OTHER_TERM = re.compile(r"\b(fall|autumn|winter|spring)\b", re.I)
-SOCAL = re.compile(
-    r"irvine|los angeles|(?:^|; )LA(?:;|$)|newport beach|el segundo|san diego|santa monica|pasadena|costa mesa|long beach"
-    r"|hawthorne, ca|anaheim|santa ana|tustin|aliso viejo|lake forest, ca|torrance|carlsbad|culver city|burbank"
-    r"|glendale, ca|huntington beach|\bbrea\b|playa vista|poway|orange county", re.I)
-CALIFORNIA = re.compile(
-    r"\bCA\b(?!N)|california|san francisco|\bSF\b|san jose|mountain view|palo alto|sunnyvale|santa clara"
-    r"|menlo park|redwood city|san mateo|bay area", re.I)
-US = re.compile(
-    r"\bUSA?\b|(?i:united states|new mexico)|,\s*(A[LKZR]|C[AOT]|D[CE]|FL|GA|HI|I[DLNA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]"
-    r"|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])\b")
-ABROAD = re.compile(
-    r"\b(canada|toronto|vancouver|montreal|waterloo|united kingdom|UK|london|ireland|dublin|india"
-    r"|bengaluru|bangalore|hyderabad|germany|berlin|munich|france|paris|poland|warsaw|israel|tel aviv|singapore"
-    r"|japan|tokyo|china|shanghai|beijing|taiwan|korea|seoul|australia|sydney|brazil|mexico|spain|netherlands"
-    r"|amsterdam|switzerland|zurich|sweden|romania|serbia|belgrade|philippines|vietnam|argentina)\b", re.I)
+# Where to look. NEAR gets urgent alerts, WIDER gets high priority, anywhere else is ignored.
+NEAR = {
+    "Irvine area": re.compile(
+        r"irvine|costa mesa|newport beach|santa ana|tustin|anaheim|fullerton|\bbrea\b|huntington beach|fountain valley"
+        r"|garden grove|lake forest|foothill ranch|aliso viejo|laguna|mission viejo|san clemente|san juan capistrano"
+        r"|rancho santa margarita|ladera ranch|cypress, ca|orange, ca|orange county|yorba linda|placentia|buena park"
+        r"|los alamitos|seal beach|long beach|la habra|westminster, ca", re.I),
+    "San Jose area": re.compile(
+        r"san jos[e\u00e9]|santa clara|sunnyvale|mountain view|palo alto|cupertino|milpitas|campbell, ca|los gatos|saratoga, ca"
+        r"|los altos|menlo park|redwood city|san carlos|fremont|newark, ca|morgan hill|gilroy|san mateo|foster city"
+        r"|belmont, ca|union city, ca|scotts valley|santa cruz|silicon valley", re.I),
+}
+WIDER = {
+    "LA": re.compile(
+        r"los angeles|^LA$|el segundo|hawthorne|torrance|culver city|santa monica|playa vista|pasadena|burbank|glendale"
+        r"|manhattan beach|redondo beach|gardena|inglewood|venice, ca|marina del rey|sherman oaks|woodland hills"
+        r"|cerritos|carson, ca|compton|el monte|city of industry|west hollywood", re.I),
+    "SF / East Bay": re.compile(
+        r"san francisco|^SF$|bay area|burlingame|san bruno|brisbane, ca|daly city|oakland|berkeley|emeryville|alameda"
+        r"|hayward|san leandro|pleasanton|livermore|san ramon|walnut creek|dublin, ca|concord, ca|richmond, ca", re.I),
+    "California, city not given": re.compile(r"^(california|ca)(,? *(usa?|united states))?( \+\d+)?$", re.I),
+}
+OTHER_STATE = re.compile(
+    r",\s*(A[LKZR]|C[OT]|D[CE]|FL|GA|HI|I[DLNA]|K[SY]|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])\b"
+    r"|(?i:texas|new jersey|nebraska|new hampshire|ohio|florida|arizona|virginia|utah|mississippi|new york|canada)")
 
 
 def wanted(title, location):
@@ -59,12 +69,17 @@ def wanted(title, location):
     years = re.findall(r"\b20[2-3]\d\b", title)
     if years and "2027" not in years:
         return False
-    places = [p for p in location.split("; ") if p]
-    return not places or any(US.search(p) or not ABROAD.search(p) for p in places)
+    return region(location) is not None
 
 
 def region(location):
-    return "SoCal" if SOCAL.search(location) else "California" if CALIFORNIA.search(location) else ""
+    """(area, push priority) for the closest listed place, or None if nothing is near Irvine or San Jose."""
+    places = [p.strip() for p in location.split("; ") if p.strip() and not OTHER_STATE.search(p)]
+    for areas, priority in ((NEAR, 5), (WIDER, 4)):
+        for area, pattern in areas.items():
+            if any(pattern.search(p) for p in places):
+                return area, priority
+    return None
 
 
 def get(url, text=False):
@@ -235,13 +250,13 @@ def main():
                 new.append((r, keys))
         started.add(key)
 
-    new.sort(key=lambda x: ({"SoCal": 0, "California": 1, "": 2}[region(x[0]["location"])], -(x[0]["posted"] or 0)))
+    new.sort(key=lambda x: (-region(x[0]["location"])[1], -(x[0]["posted"] or 0)))
     send_errors = 0
     for r, keys in new[:MAX_PUSHES]:
-        where = region(r["location"])
+        area, priority = region(r["location"])
         try:
-            push(f"{r['company']}: {r['title']}"[:200], f"{where + ' | ' if where else ''}{r['location'][:200] or 'Location not listed'} | {ago(r['posted'])}",
-                 r["url"], 5 if where == "SoCal" else 4 if where else 3)
+            push(f"{r['company']}: {r['title']}"[:200], f"{area} | {r['location'][:200]} | {ago(r['posted'])}",
+                 r["url"], priority)
             seen |= keys
         except Exception as e:    # stays unseen, so the next run retries it
             send_errors += 1

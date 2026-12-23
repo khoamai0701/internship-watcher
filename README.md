@@ -16,7 +16,8 @@ zapply, zshah101, speedyapply) about every
 - Public matters: scheduled runs are free there. A private repo would burn through the free minutes.
 - GitHub sometimes starts scheduled runs late or skips one, so treat 10 minutes as the goal, not a promise.
 - Companies on Workday or their own sites (Google, Apple, Amazon, Nvidia, Tesla...) are only covered through the lists.
-- SoCal roles arrive as urgent, other California roles as high priority, everything else as normal.
+- Only roles near Irvine or San Jose alert. Orange County, Long Beach, the South Bay and Peninsula are urgent; LA, SF and
+  the East Bay are high priority. Change `NEAR` and `WIDER` in `watcher.py` to move the line.
 - To add a company, add its name, job board type and slug to `boards.json`. The slug is the company part of its job board
   link, like `spacex` in `job-boards.greenhouse.io/spacex`.
 - If a third of the sources (or two of the lists) stop working or a push fails, the run goes red. GitHub can email you about failed runs.
